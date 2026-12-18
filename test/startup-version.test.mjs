@@ -51,9 +51,9 @@ test("笔记模块使用独立缓存版本，避免新页面加载旧脚本", ()
 
 test("本地图片工具使用新版缓存标记，避免学员继续加载旧功能", () => {
   const tools = fs.readFileSync("public/tools.js", "utf8");
-  assert.match(html, /tools\.js\?v=20260826-batch-collage-v1/);
+  assert.match(html, /tools\.js\?v=20260922-scene-deduplicate-v1/);
   assert.match(tools, /image-tool-math\.js\?v=20260826-batch-collage-v1/);
-  assert.match(tools, /scene-template-store\.js\?v=20260812-scene-template-library-v1/);
+  assert.match(tools, /scene-template-store\.js\?v=20260922-scene-deduplicate-v1/);
 });
 
 test("商品主图提供两种可访问的版式选项", () => {

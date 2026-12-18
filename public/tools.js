@@ -19,13 +19,16 @@ import { createStoredZip } from "/zip-store.js?v=20260810-batch-export";
 import {
   MAX_SCENE_TEMPLATES,
   deleteSceneTemplate,
+  deduplicateSceneTemplates,
   getSceneTemplate,
   listSceneTemplateSummaries,
   renameSceneTemplate,
   saveSceneTemplate,
-} from "/scene-template-store.js?v=20260812-scene-template-library-v1";
+} from "/scene-template-store.js?v=20260922-scene-deduplicate-v1";
 
 const MAX_REPLACEMENT_IMAGES = 18;
+const collageBackgroundStorageKey = "shengcai-collage-background-color";
+const sceneTemplateSortStorageKey = "shengcai-scene-template-sort";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -162,6 +165,16 @@ const collage = {
   jpgButton: $("#downloadCollageJpg"),
   zipButton: $("#downloadCollageZip"),
 };
+
+try {
+  const savedBackground = localStorage.getItem(collageBackgroundStorageKey);
+  if (/^#[0-9a-f]{6}$/i.test(savedBackground)) {
+    collage.background.value = savedBackground;
+  }
+} catch {
+  // Keep the default color when browser storage is unavailable.
+}
+collage.colorValue.textContent = collage.background.value.toUpperCase();
 
 function normalizePageRangeHeader(value) {
   return String(value || "")
@@ -829,6 +842,11 @@ collage.batchEdgeInputs.forEach((input) => {
 });
 collage.background.addEventListener("input", () => {
   collage.colorValue.textContent = collage.background.value.toUpperCase();
+  try {
+    localStorage.setItem(collageBackgroundStorageKey, collage.background.value);
+  } catch {
+    // Color changes still work when browser storage is unavailable.
+  }
   if (collageState.rendered) {
     const renderer = collageState.mode === "batch" ? renderBatchCollage() : renderCollage();
     renderer.catch(() => {});
@@ -894,6 +912,7 @@ const perspectiveState = {
   exporting: false,
   activeTemplateId: null,
   templateSummaries: [],
+  templateSortByNumber: false,
   templateObjectUrls: [],
   templateBusy: false,
   renameTemplateId: null,
@@ -905,6 +924,8 @@ const perspective = {
   sceneName: $("#sceneFileName"),
   templateName: $("#sceneTemplateName"),
   templateSaveButton: $("#saveSceneTemplateButton"),
+  templateSortButton: $("#sortSceneTemplatesButton"),
+  templateDeduplicateButton: $("#deduplicateSceneTemplatesButton"),
   templateList: $("#sceneTemplateList"),
   templateCount: $("#sceneTemplateCount"),
   templateHint: $("#sceneTemplateHint"),
@@ -936,6 +957,12 @@ const perspective = {
   resolution: $("#perspectiveResolution"),
   steps: $("#perspectiveSteps"),
 };
+
+try {
+  perspectiveState.templateSortByNumber = localStorage.getItem(sceneTemplateSortStorageKey) === "number";
+} catch {
+  // Keep the default order when browser storage is unavailable.
+}
 
 function perspectiveOptions() {
   return {
@@ -970,6 +997,7 @@ function updatePerspectiveControls() {
   perspective.jpgButton.setAttribute("aria-busy", String(perspectiveState.exporting));
   const templateName = perspective.templateName.value.trim();
   perspective.templateSaveButton.disabled = perspectiveState.templateBusy || !complete || !templateName;
+  perspective.templateDeduplicateButton.disabled = perspectiveState.templateBusy;
   perspective.templateSaveButton.setAttribute("aria-busy", String(perspectiveState.templateBusy));
   perspective.templateSaveButton.textContent = perspectiveState.templateBusy
     ? "正在保存…"
@@ -1010,6 +1038,16 @@ function setSceneTemplateHint(message, state = "") {
 }
 
 function renderSceneTemplates() {
+  if (perspectiveState.templateSortByNumber) {
+    perspectiveState.templateSummaries.sort((a, b) => {
+      const aName = String(a.fileName || a.name).replace(/\.[^.]+$/, "").trim();
+      const bName = String(b.fileName || b.name).replace(/\.[^.]+$/, "").trim();
+      return aName.localeCompare(bName, "zh-CN", { numeric: true });
+    });
+  }
+  perspective.templateSortButton.textContent = perspectiveState.templateSortByNumber
+    ? "已按图片数字升序排列"
+    : "按图片数字排序 ↑";
   clearSceneTemplateObjectUrls();
   perspective.templateList.innerHTML = "";
   perspective.templateCount.textContent = `${perspectiveState.templateSummaries.length} / ${MAX_SCENE_TEMPLATES}`;
@@ -1285,6 +1323,31 @@ async function removeStoredSceneTemplate(id) {
     updatePerspectiveControls();
   } catch (error) {
     setSceneTemplateHint(`删除失败：${error.message}`, "error");
+  }
+}
+
+async function removeDuplicateSceneTemplates() {
+  if (perspectiveState.templateBusy) return;
+  perspectiveState.templateBusy = true;
+  updatePerspectiveControls();
+  setBusy(perspective.templateDeduplicateButton, true, "正在去重…", "一键去重");
+  try {
+    const deletedIds = await deduplicateSceneTemplates();
+    if (deletedIds.includes(perspectiveState.activeTemplateId)) perspectiveState.activeTemplateId = null;
+    if (deletedIds.includes(perspectiveState.renameTemplateId)) perspectiveState.renameTemplateId = null;
+    await refreshSceneTemplates();
+    setSceneTemplateHint(
+      deletedIds.length
+        ? `已删除 ${deletedIds.length} 个同名重复场景，每个图片文件名保留最近保存的一份。`
+        : "没有同名的重复场景，无需去重。",
+      "success",
+    );
+  } catch (error) {
+    setSceneTemplateHint(`去重失败：${error.message}`, "error");
+  } finally {
+    perspectiveState.templateBusy = false;
+    setBusy(perspective.templateDeduplicateButton, false, "正在去重…", "一键去重");
+    updatePerspectiveControls();
   }
 }
 
@@ -1806,7 +1869,19 @@ perspective.sceneInput.addEventListener("change", (event) => selectSceneImage(ev
 perspective.replacementInput.addEventListener("change", (event) => addReplacementImages(event.target.files));
 perspective.templateName.addEventListener("input", () => updatePerspectiveControls());
 perspective.templateSaveButton.addEventListener("click", () => saveCurrentSceneTemplate());
+perspective.templateDeduplicateButton.addEventListener("click", removeDuplicateSceneTemplates);
+perspective.templateSortButton.addEventListener("click", () => {
+  perspectiveState.templateSortByNumber = true;
+  renderSceneTemplates();
+  try {
+    localStorage.setItem(sceneTemplateSortStorageKey, "number");
+    setSceneTemplateHint("已按背景图片文件名中的数字从小到大排列，下次打开仍会保留。", "success");
+  } catch {
+    setSceneTemplateHint("已按数字排序，但浏览器无法保存排序偏好。", "error");
+  }
+});
 perspective.templateList.addEventListener("click", (event) => {
+  if (perspectiveState.templateBusy) return;
   const button = event.target.closest("[data-template-action]");
   const card = button?.closest("[data-template-id]");
   if (!button || !card) return;
@@ -1821,6 +1896,7 @@ perspective.templateList.addEventListener("click", (event) => {
   if (button.dataset.templateAction === "delete") removeStoredSceneTemplate(id);
 });
 perspective.templateList.addEventListener("keydown", (event) => {
+  if (perspectiveState.templateBusy) return;
   if (!event.target.matches(".scene-template-rename-input")) return;
   const card = event.target.closest("[data-template-id]");
   if (!card) return;

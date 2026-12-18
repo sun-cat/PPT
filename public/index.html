@@ -842,6 +842,10 @@
               <button id="saveSceneTemplateButton" class="button primary" type="button" disabled>保存当前场景</button>
             </div>
             <p id="sceneTemplateHint" class="scene-template-hint">上传背景图并完成四点定位后即可保存，最多 200 个。</p>
+            <div class="scene-template-save-row">
+              <button id="sortSceneTemplatesButton" class="button ghost" type="button" title="按背景图片原文件名中的数字从小到大排列">按图片数字排序 ↑</button>
+              <button id="deduplicateSceneTemplatesButton" class="button ghost" type="button" title="删除原图片文件名完全相同的重复场景，保留最近保存的一份">一键去重</button>
+            </div>
             <div id="sceneTemplateList" class="scene-template-list" aria-live="polite">
               <div class="scene-template-empty">还没有常用场景，完成一次四点定位后保存即可。</div>
             </div>
@@ -1460,6 +1464,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/app.js?v=20260908-slide-upload-v1"></script>
     <script type="module" src="/note-tool.js?v=20260811-seeding-notes-v3"></script>
-    <script type="module" src="/tools.js?v=20260826-batch-collage-v1"></script>
+    <script type="module" src="/tools.js?v=20260922-scene-deduplicate-v1"></script>
   </body>
 </html>

@@ -116,6 +116,38 @@ export async function deleteSceneTemplate(id) {
   }
 }
 
+export function findDuplicateSceneTemplateIds(summaries) {
+  const names = new Set();
+  const duplicates = [];
+  const newestFirst = [...summaries].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  for (const summary of newestFirst) {
+    const name = summary.fileName;
+    if (!name) continue;
+    if (names.has(name)) duplicates.push(summary.id);
+    else names.add(name);
+  }
+  return duplicates;
+}
+
+export async function deduplicateSceneTemplates() {
+  const database = await openDatabase();
+  try {
+    const transaction = database.transaction([TEMPLATE_STORE, SUMMARY_STORE], "readwrite");
+    const done = transactionDone(transaction);
+    const summaryStore = transaction.objectStore(SUMMARY_STORE);
+    const summaries = await requestResult(summaryStore.getAll());
+    const deletedIds = findDuplicateSceneTemplateIds(summaries);
+    for (const id of deletedIds) {
+      transaction.objectStore(TEMPLATE_STORE).delete(id);
+      summaryStore.delete(id);
+    }
+    await done;
+    return deletedIds;
+  } finally {
+    database.close();
+  }
+}
+
 export const sceneTemplateStoreMetadata = Object.freeze({
   databaseName: DATABASE_NAME,
   templateStore: TEMPLATE_STORE,
