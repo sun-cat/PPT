@@ -9,20 +9,6 @@ export function apiOrigin(value) {
   }
 }
 
-export function isWukongStudioEndpoint(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return false;
-  try {
-    const url = new URL(raw);
-    return (
-      ["wkapi.work", "wkapi.pro"].includes(url.hostname.toLowerCase()) ||
-      /\/api\/v1\/studio(?:\/|$)/i.test(url.pathname)
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function isVolcengineSeedreamEndpoint(value) {
   const raw = String(value || "").trim();
   if (!raw) return false;
@@ -52,28 +38,9 @@ export function isApiMartEndpoint(value) {
 
 export function imageProviderMode(value, explicitProvider = "") {
   if (explicitProvider === "codex-local") return "codex-local";
-  if (isWukongStudioEndpoint(value)) return "wukong";
   if (isApiMartEndpoint(value)) return "apimart";
   if (isVolcengineSeedreamEndpoint(value)) return "volcengine-seedream";
   return "custom";
-}
-
-export function normalizeWukongApiKey(value) {
-  const raw = String(value || "").trim();
-  return raw.replace(/^(?:sk-){2,}/i, "sk-");
-}
-
-export function wukongEndpointForDisplay(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  try {
-    const url = new URL(raw);
-    return ["wkapi.work", "wkapi.pro"].includes(url.hostname.toLowerCase())
-      ? url.origin
-      : raw;
-  } catch {
-    return raw;
-  }
 }
 
 export function sanitizeProviderOverrides(
@@ -135,10 +102,10 @@ export function apiSettingsForLocalStorage(
     editEndpoint: String(settings.editEndpoint || "").trim(),
     apiKey: String(settings.apiKey || ""),
     model: String(settings.model || "").trim(),
+    apiMartVersion: String(settings.apiMartVersion || "").trim(),
     size: String(settings.size || "").trim(),
     quality: String(settings.quality || ""),
     proxyUrl: String(settings.proxyUrl || "").trim(),
-    useSystemProxyForWukong: Boolean(settings.useSystemProxyForWukong),
     testEndpoint: String(settings.testEndpoint || "").trim(),
     extraBody: String(settings.extraBody || "").trim(),
     extraHeaders: String(settings.extraHeaders || "").trim(),

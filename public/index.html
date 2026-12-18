@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>生财有术 · mini航海原创PPT课件</title>
-    <link rel="stylesheet" href="/styles.css?v=20260908-collage-scroll-v1" />
+    <link rel="stylesheet" href="/styles.css?v=apimart-models" />
   </head>
   <body>
     <a class="skip-link" href="#coursewareWorkspace">跳到主要内容</a>
@@ -395,7 +395,6 @@
                 <select id="generationConcurrency" aria-label="同时生成图片数量">
                   <option value="1">1 张（最稳）</option>
                   <option value="2" selected>2 张（推荐）</option>
-                  <option value="3">3 张（悟空上限）</option>
                   <option value="4">4 张（较快）</option>
                   <option value="6">6 张（更快）</option>
                 </select>
@@ -970,8 +969,7 @@
             <div class="field field-wide">
               <label for="imageProvider">接口类型 <b>必填</b></label>
               <select id="imageProvider">
-                <option value="wukong">悟空 API · 生图组</option>
-                <option value="apimart">APIMart · GPT Image 2</option>
+                <option value="apimart">APIMart</option>
                 <option value="codex-local">本机 Codex · 已登录账号</option>
                 <option value="volcengine-seedream">火山方舟 · 豆包 Seedream 生图</option>
                 <option value="custom">其他兼容图片 API</option>
@@ -980,13 +978,6 @@
             </div>
 
             <div class="provider-presets field-wide" aria-label="常用图片服务快速切换">
-              <div id="wukongPreset" class="provider-preset">
-                <div>
-                  <strong>悟空 API</strong>
-                  <p>保留悟空 Key、模型和代理策略，继续使用直连优先、系统代理兜底。</p>
-                </div>
-                <button id="useWukongPreset" class="button ghost" type="button">切换使用</button>
-              </div>
               <div id="apiMartPreset" class="provider-preset">
                 <div>
                   <strong>APIMart</strong>
@@ -1003,7 +994,7 @@
               </div>
             </div>
             <p class="provider-presets-note">
-              悟空、APIMart 和本机 Codex 配置分别保存，切换时不会互相覆盖。
+              APIMart 和本机 Codex 配置分别保存，切换时不会互相覆盖。
             </p>
 
             <div id="endpointField" class="field field-wide">
@@ -1012,7 +1003,7 @@
                 id="endpoint"
                 type="url"
                 autocomplete="url"
-                placeholder="悟空API：https://wkapi.work"
+                placeholder="APIMart：https://api.aiuxu.com/v1"
               />
               <small id="endpointHelp">支持以 /v1 结尾的 Base URL，系统会自动补全图片生成路径。</small>
             </div>
@@ -1055,22 +1046,6 @@
               </div>
             </div>
 
-            <div id="wukongProductField" class="wukong-product-field" hidden>
-              <label for="wukongProduct">生图模型</label>
-              <select id="wukongProduct" aria-describedby="wukongProductHelp">
-                <option value="image_nanoBanana2">NanoBanana 2 · 0.15元/张 · 推荐</option>
-                <option value="image_gptImage2">GPT-Image-2 · 0.15元/张 · 推荐</option>
-                <option value="image_nanoBanana2Lite">NanoBanana 2 Lite · 0.12元/张</option>
-                <option value="image_nanoBanana_pro">NanoBanana Pro · 0.45元/张 · 精修</option>
-              </select>
-              <small id="wukongProductHelp">NanoBanana 2 和 GPT-Image-2 均为推荐模型；页面价格仅为 API 中转站估算，实际扣款以后台消费明细为准。</small>
-              <div id="wukongCostEstimate" class="wukong-cost-estimate" role="status" aria-live="polite"></div>
-              <div class="wukong-billing-note" role="note" aria-label="计费说明">
-                <strong>计费说明</strong>
-                <p>页面显示的单价与预计总费用，仅根据 API 中转站当前返回的信息进行估算，不是实际账单。模型价格、失败任务是否扣费及最终扣款金额，均以您所使用的 API 中转站后台消费明细为准。</p>
-              </div>
-            </div>
-
             <div class="auto-config-note" role="note">
               <span class="auto-config-icon" aria-hidden="true">✓</span>
               <div>
@@ -1102,6 +1077,16 @@
               <span class="summary-chevron" aria-hidden="true"></span>
             </summary>
             <div class="advanced-body form-grid">
+              <div class="field" id="apiMartModelField" hidden>
+                <label for="apiMartModel">模型名称</label>
+                <select id="apiMartModel">
+                  <option value="gpt-image-2">GPT Image 2 · 固定计费</option>
+                  <option value="gpt-image-2-official">GPT Image 2 · 官方通道</option>
+                  <option value="gpt-image-2.6-ext">GPT Image 2.6 Ext · 固定计费</option>
+                  <option value="custom">自定义模型</option>
+                </select>
+              </div>
+
               <div class="field" id="modelField">
                 <label id="modelLabel" for="model">模型名称</label>
                 <input
@@ -1112,6 +1097,14 @@
                   placeholder="填写接口要求的模型名"
                 />
                 <small id="modelHelp">默认使用 GPT Image 2，一般不需要修改。</small>
+              </div>
+
+              <div class="field" id="apiMartVersionField" hidden>
+                <label for="apiMartVersion">GPT Image 2.6 Ext 版本</label>
+                <select id="apiMartVersion">
+                  <option value="sunburst">Sunburst · 精细构图与编辑</option>
+                  <option value="flare">Flare · 快速出图</option>
+                </select>
               </div>
 
               <div class="field" id="sizeField">
@@ -1127,8 +1120,12 @@
                   <option value="medium">标准 · medium</option>
                   <option value="low">快速 · low</option>
                   <option value="">由接口自动决定</option>
+                  <option value="auto" data-apimart-ext hidden disabled>自动 · auto</option>
+                  <option value="xhigh" data-apimart-ext hidden disabled>超高质量 · xhigh</option>
+                  <option value="max" data-apimart-ext hidden disabled>最高质量 · max</option>
                 </select>
-                <small>建议先使用高质量，接口不支持时再调整。</small>
+                <small id="imageQualityHelp">建议先使用高质量，接口不支持时再调整。</small>
+                <small id="apiMartQualityHelp" hidden>默认使用 max，画面复杂度默认为 high。</small>
               </div>
 
               <div class="field field-wide">
@@ -1462,7 +1459,7 @@
     </template>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script type="module" src="/app.js?v=20261124-image-recovery"></script>
+    <script type="module" src="/app.js?v=apimart-models"></script>
     <script type="module" src="/note-tool.js?v=20260811-seeding-notes-v3"></script>
     <script type="module" src="/tools.js?v=20260922-scene-deduplicate-v1"></script>
   </body>

@@ -14,17 +14,14 @@ import {
   apiSettingsForLocalStorage,
   imageProviderMode,
   isApiMartEndpoint,
-  isWukongStudioEndpoint,
   isVolcengineSeedreamEndpoint,
-  normalizeWukongApiKey,
   normalizeStoredConnectionStatus,
   sanitizeProviderOverrides,
-  wukongEndpointForDisplay,
-} from "/api-settings.js?v=20260904-codex-local-v1";
+} from "/api-settings.js?v=apimart-models";
 import {
   normalizeGenerationConcurrency,
   runConcurrentTasks,
-} from "/generation-queue.js?v=20260818-wukong-migration1";
+} from "/generation-queue.js?v=20260818";
 import {
   deleteCoursewareArchive,
   getCoursewareArchive,
@@ -39,43 +36,9 @@ const draftStorageKey = "visiondeck-draft-v1";
 const settingsStorageKey = "visiondeck-api-settings-v1";
 const providerProfilesStorageKey = "visiondeck-api-provider-profiles-v1";
 const concurrencyStorageKey = "visiondeck-generation-concurrency-v2";
-const WUKONG_RECOMMENDED_PRODUCT = "image_nanoBanana2";
-const WUKONG_ENDPOINT = "https://wkapi.work";
 const APIMART_ENDPOINT = "https://api.aiuxu.com/v1";
 const APIMART_MODEL = "gpt-image-2";
-const WUKONG_RECOMMENDED_PRODUCTS = new Set([
-  "image_nanoBanana2",
-  "image_gptImage2",
-]);
-const WUKONG_PRODUCTS = [
-  {
-    id: "image_nanoBanana2",
-    name: "NanoBanana 2",
-    price: "0.15 元/张",
-    desc: "批量课件推荐，速度与质量均衡",
-  },
-  {
-    id: "image_gptImage2",
-    name: "GPT-Image-2",
-    price: "0.15 元/张",
-    desc: "推荐模型，画面细节较稳；通道繁忙时可能较慢",
-  },
-  {
-    id: "image_nanoBanana2Lite",
-    name: "NanoBanana 2 Lite",
-    price: "0.12 元/张",
-    desc: "快速试稿，固定 1K",
-  },
-  {
-    id: "image_nanoBanana_pro",
-    name: "NanoBanana Pro",
-    price: "0.45 元/张",
-    desc: "复杂页面精修，不自动切换",
-  },
-];
-let availableWukongProducts = [...WUKONG_PRODUCTS];
-let wukongMaxParallel = 3;
-
+const APIMART_EXT_MODEL = "gpt-image-2.6-ext";
 const projectFields = {
   deckTitle: $("#deckTitle"),
   globalPrompt: $("#globalPrompt"),
@@ -102,6 +65,7 @@ const apiFields = {
   editEndpoint: $("#editEndpoint"),
   apiKey: $("#apiKey"),
   model: $("#model"),
+  apiMartVersion: $("#apiMartVersion"),
   size: $("#size"),
   quality: $("#quality"),
   proxyUrl: $("#proxyUrl"),
@@ -137,61 +101,13 @@ function refreshSeedreamModelSelection() {
   }
 }
 
-function wukongProductById(id) {
-  return (
-    availableWukongProducts.find((product) => product.id === id) ||
-    WUKONG_PRODUCTS.find((product) => product.id === id)
-  );
-}
-
-function wukongUnitPrice(product) {
-  return Number.parseFloat(String(product?.price || "").match(/[\d.]+/)?.[0] || "0");
-}
-
-function populateWukongProducts(products = availableWukongProducts) {
-  const select = $("#wukongProduct");
-  if (!select) return;
-  const validProducts = (Array.isArray(products) ? products : [])
-    .filter((product) => /^image_[a-z0-9_-]+$/i.test(String(product?.id || "")))
-    .filter((product) => wukongUnitPrice(product) > 0);
-  if (validProducts.length) availableWukongProducts = validProducts;
-  const selected = apiFields.model.value.trim();
-  select.innerHTML = "";
-  for (const product of availableWukongProducts) {
-    const option = document.createElement("option");
-    option.value = product.id;
-    const suffix = WUKONG_RECOMMENDED_PRODUCTS.has(product.id)
-      ? " · 推荐"
-      : product.id === "image_nanoBanana_pro"
-        ? " · 精修"
-        : "";
-    option.textContent = `${product.name} · ${product.price || "价格以供应商为准"}${suffix}`;
-    select.appendChild(option);
-  }
-  const canKeepSelected = availableWukongProducts.some((product) => product.id === selected);
-  const nextProduct = canKeepSelected
-    ? selected
-    : availableWukongProducts.some((product) => product.id === WUKONG_RECOMMENDED_PRODUCT)
-      ? WUKONG_RECOMMENDED_PRODUCT
-      : availableWukongProducts[0]?.id || WUKONG_RECOMMENDED_PRODUCT;
-  select.value = nextProduct;
-  apiFields.model.value = nextProduct;
-}
-
 function configureConcurrencyOptions() {
   const select = $("#generationConcurrency");
   if (!select) return;
   const providerMode = imageProviderMode(apiFields.endpoint.value, apiFields.provider.value);
   const codexLocal = providerMode === "codex-local";
-  const wukong = providerMode === "wukong";
   const options = codexLocal
     ? [{ value: 1, label: "1 张（本机 Codex 串行）" }]
-    : wukong
-    ? [
-        { value: 1, label: "1 张（最稳）" },
-        { value: 2, label: "2 张（推荐）" },
-        { value: 3, label: "3 张（上限）" },
-      ].filter((option) => option.value <= wukongMaxParallel)
     : [
         { value: 2, label: "2 张（更稳）" },
         { value: 4, label: "4 张（推荐）" },
@@ -213,38 +129,23 @@ function configureConcurrencyOptions() {
     ? previous
     : codexLocal
       ? 1
-      : wukong
-      ? Math.min(2, wukongMaxParallel)
       : 4;
   select.value = String(next);
   localStorage.setItem(concurrencyStorageKey, String(next));
 }
 
-function updateWukongCostEstimate() {
-  const output = $("#wukongCostEstimate");
-  const select = $("#wukongProduct");
-  if (!output || !select || !isWukongStudioEndpoint(apiFields.endpoint.value)) return;
-  const product = wukongProductById(select.value);
-  const price = wukongUnitPrice(product);
-  const pageCount = slides.length;
-  const estimate = pageCount && price
-    ? `；当前 ${pageCount} 页一次生成约 ${(pageCount * price).toFixed(2)} 元`
-    : "";
-  output.classList.toggle("is-pro", select.value === "image_nanoBanana_pro");
-  output.textContent = `${product?.desc || "价格以 API 中转站目录为准"}${estimate}。此金额仅供估算，实际扣款以 API 中转站后台消费明细为准；重新生成可能另计费用。`;
-}
-
 function refreshApiProviderGuidance() {
   const providerMode = imageProviderMode(apiFields.endpoint.value, apiFields.provider.value);
   const codexLocal = providerMode === "codex-local";
-  const wukong = providerMode === "wukong";
   const apimart = providerMode === "apimart";
   const volcengine = providerMode === "volcengine-seedream";
-  const apimartOfficial = apimart && /-official$/i.test(apiFields.model.value.trim());
+  const model = apiFields.model.value.trim();
+  const apiMartExt = apimart && model.toLowerCase() === APIMART_EXT_MODEL;
+  const apiMartOfficial = apimart && /-official$/i.test(model);
+  const apiMartModel = $("#apiMartModel");
   apiFields.provider.value = providerMode;
   for (const [id, selected] of [
     ["codexLocal", codexLocal],
-    ["wukong", wukong],
     ["apiMart", apimart],
   ]) {
     const preset = $(`#${id}Preset`);
@@ -264,17 +165,13 @@ function refreshApiProviderGuidance() {
   $("#advancedImageSettings").hidden = codexLocal;
   $("#seedreamModelField").hidden = !volcengine;
   if (volcengine) refreshSeedreamModelSelection();
-  $("#endpointHelp").textContent = wukong
-    ? "学员只需填写 https://wkapi.work；系统会在后台自动使用悟空生图路径。"
-    : apimart
-      ? "APIMart 国内接口地址：https://api.aiuxu.com/v1；系统会自动提交任务并轮询取图。"
-      : volcengine
-        ? "火山方舟填写官方 Base URL；工具会自动使用 /api/v3/images/generations。"
-        : "填写服务商提供的图片 API Base URL，工具会自动补全标准生图路径。";
+  $("#endpointHelp").textContent = apimart
+    ? "APIMart 国内接口地址：https://api.aiuxu.com/v1；系统会自动提交任务并轮询取图。"
+    : volcengine
+      ? "火山方舟填写官方 Base URL；工具会自动使用 /api/v3/images/generations。"
+      : "填写服务商提供的图片 API Base URL，工具会自动补全标准生图路径。";
   $("#autoConfigTitle").textContent = codexLocal
     ? "已选择本机 Codex"
-    : wukong
-    ? "已识别悟空创作台"
     : apimart
       ? "已识别 APIMart"
       : volcengine
@@ -282,60 +179,48 @@ function refreshApiProviderGuidance() {
         : "普通使用只需填写以上两项";
   $("#autoConfigMessage").textContent = codexLocal
     ? "检测只检查 CLI、登录状态和图片生成功能，不会生成图片；实际生图计入 Codex 使用额度。"
-    : wukong
-    ? "请选择具体生图模型；系统会先直连悟空接口，失败时自动切换系统代理，并保留已提交任务供继续取回。"
     : apimart
-      ? apimartOfficial
-        ? "当前使用官方通道 gpt-image-2-official；质量与 Token 用量会影响最终费用。"
-        : "当前使用低价固定计费通道。API 模型名是 gpt-image-2；系统会异步提交并自动取回结果。"
+      ? "可在高级设置里切换生图模型。已提交的任务可以继续取回。"
       : volcengine
         ? "系统只调用 Seedream 图片生成接口；参考图会按豆包格式发送，并固定一次生成一张 16:9 课件图。"
         : "检测地址、图片生成地址、参考图接口和网络代理均由系统自动判断。";
-  $("#modelLabel").textContent = wukong
-    ? "悟空产品 ID"
-    : volcengine
-      ? "豆包图片模型 ID"
-      : "模型名称";
-  $("#modelHelp").textContent = wukong
-    ? "具体产品由上方“生图模型”控制，不需要手动填写 product_id。"
-    : apimart
-      ? "低价通道填写 gpt-image-2；官方通道填写 gpt-image-2-official。"
-      : volcengine
-        ? "已由上方“豆包图片模型”同步；自定义时可填写 Seedream Model ID 或 ep-...。"
-        : "默认使用 GPT Image 2，一般不需要修改。";
-  $("#sizeLabel").textContent = wukong || apimart ? "输出比例" : "画面尺寸";
-  $("#sizeHelp").textContent = wukong
-    ? "课件固定使用 16:9；悟空接口不接收 1536x1024 等像素尺寸。"
-    : apimart
-      ? "APIMart 使用比例值 16:9；清晰度由额外参数 resolution 控制，默认 1K。"
-      : volcengine
-        ? "豆包默认使用 2560×1440，保持 16:9 横版。"
-        : "标准 16:9 横版，适合整页 PPT。";
-  for (const id of ["qualityField", "testEndpointField", "editEndpointField"]) {
-    const element = $(`#${id}`);
-    element.hidden = wukong || volcengine;
+  $("#apiMartModelField").hidden = !apimart;
+  if (apimart) {
+    apiMartModel.value = model.toLowerCase();
+    if (!apiMartModel.value) apiMartModel.value = "custom";
   }
-  $("#modelField").hidden = wukong || volcengine;
-  $("#wukongProductField").hidden = !wukong;
+  $("#modelField").hidden = volcengine || (apimart && apiMartModel.value !== "custom");
+  $("#modelLabel").textContent = apimart ? "自定义模型名称" : "模型名称";
+  $("#modelHelp").hidden = apimart;
+  $("#apiMartVersionField").hidden = !apiMartExt;
+  $("#sizeLabel").textContent = apimart ? "输出比例" : "画面尺寸";
+  $("#sizeHelp").textContent = apimart
+    ? "默认 16:9。分辨率可在额外请求参数中设置 resolution，支持 1K、2K、4K。"
+    : volcengine
+      ? "豆包默认使用 2560×1440，保持 16:9 横版。"
+      : "标准 16:9 横版，适合整页 PPT。";
+  $("#qualityField").hidden = volcengine || (apimart && !apiMartExt && !apiMartOfficial);
+  $("#apiMartQualityHelp").hidden = !apiMartExt;
+  $("#imageQualityHelp").hidden = apiMartExt;
+  apiFields.quality.querySelector('option[value=""]').hidden = apiMartExt;
+  for (const option of apiFields.quality.querySelectorAll("[data-apimart-ext]")) {
+    option.hidden = !apiMartExt;
+    option.disabled = !apiMartExt;
+  }
+  if (apiMartExt && !apiFields.quality.value) apiFields.quality.value = "max";
+  $("#testEndpointField").hidden = volcengine;
+  $("#editEndpointField").hidden = volcengine;
   $("#localSaveTitle").textContent = codexLocal ? "复用本机登录" : "本机长期保存";
   $("#localSaveMessage").textContent = codexLocal
     ? "工具不会读取或保存登录 Token；生成任务由本机 Codex CLI 使用当前 ChatGPT 登录完成。"
     : "API 地址与 Key 仅保存在当前浏览器；清除浏览器数据或点击“清除本机配置”后移除。";
-  if (wukong) populateWukongProducts();
   configureConcurrencyOptions();
-  updateWukongCostEstimate();
   refreshProxyStatus();
 }
 
 function refreshProxyStatus() {
   const status = $("#proxyStatus");
   if (!status) return;
-  if (isWukongStudioEndpoint(apiFields.endpoint.value)) {
-    status.textContent = systemProxyDetected
-      ? `悟空API将先直连；失败时自动切换系统代理 ${systemProxyLabel}`
-      : "悟空API将先直连；未检测到系统代理，必要时可在这里手动填写";
-    return;
-  }
   status.textContent = systemProxyDetected
     ? `已自动检测到系统代理 ${systemProxyLabel}，这里留空即可使用`
     : "未检测到系统代理；可保持直连，或填写 HTTP 代理地址";
@@ -350,20 +235,6 @@ function applyImageProviderPreset(provider, { clearKey = true } = {}) {
     }
   })();
   const presets = {
-    wukong: {
-      endpoint: WUKONG_ENDPOINT,
-      model: "image_nanoBanana2",
-      size: "16:9",
-      quality: "high",
-      extraBody: "",
-    },
-    apimart: {
-      endpoint: APIMART_ENDPOINT,
-      model: APIMART_MODEL,
-      size: "16:9",
-      quality: "",
-      extraBody: '{"resolution":"1k"}',
-    },
     "volcengine-seedream": {
       endpoint: "https://ark.cn-beijing.volces.com/api/v3",
       model: "doubao-seedream-5-0-lite-260128",
@@ -380,7 +251,6 @@ function applyImageProviderPreset(provider, { clearKey = true } = {}) {
     for (const key of ["editEndpoint", "testEndpoint", "extraBody", "extraHeaders"]) {
       apiFields[key].value = "";
     }
-    apiFields.extraBody.value = preset.extraBody || "";
     if (clearKey && previousOrigin && previousOrigin !== new URL(preset.endpoint).origin) {
       apiFields.apiKey.value = "";
       resetApiKeyVisibility();
@@ -400,7 +270,6 @@ function applyImageProviderPreset(provider, { clearKey = true } = {}) {
   connectionVerified = false;
   connectionReachable = false;
   connectionConfigured = false;
-  useSystemProxyForWukong = false;
   refreshApiProviderGuidance();
   setConnectionState("warning", "API 待检测");
   setTestResult("neutral", "已切换接口类型，请填写自己的 API Key 后检测连接。");
@@ -416,7 +285,6 @@ let referenceImage = null;
 let connectionVerified = false;
 let connectionReachable = false;
 let connectionConfigured = false;
-let useSystemProxyForWukong = false;
 let systemProxyDetected = false;
 let systemProxyLabel = "";
 let toastTimer;
@@ -837,7 +705,6 @@ function renderSlides() {
     slideGrid.appendChild(fragment);
   });
   updateProgress();
-  updateWukongCostEstimate();
 }
 
 async function uploadSlideImage(id, file) {
@@ -1435,9 +1302,6 @@ function clearPageStyles() {
 }
 
 function collectRawApiSettings() {
-  if (apiFields.provider.value === "wukong") {
-    apiFields.model.value = $("#wukongProduct").value;
-  }
   if (apiFields.provider.value === "volcengine-seedream") {
     const preset = $("#seedreamModelPreset").value;
     apiFields.model.value = preset === "custom"
@@ -1450,10 +1314,13 @@ function collectRawApiSettings() {
     editEndpoint: apiFields.editEndpoint.value.trim(),
     apiKey: apiFields.apiKey.value,
     model: apiFields.model.value.trim(),
+    apiMartVersion: apiFields.provider.value === "apimart" &&
+      apiFields.model.value.trim().toLowerCase() === APIMART_EXT_MODEL
+      ? apiFields.apiMartVersion.value
+      : "",
     size: apiFields.size.value.trim(),
     quality: apiFields.quality.value,
     proxyUrl: apiFields.proxyUrl.value.trim(),
-    useSystemProxyForWukong,
     testEndpoint: apiFields.testEndpoint.value.trim(),
     extraBody: apiFields.extraBody.value.trim(),
     extraHeaders: apiFields.extraHeaders.value.trim(),
@@ -1486,7 +1353,6 @@ function providerProfileId(
   provider = apiFields.provider.value,
   endpoint = apiFields.endpoint.value,
 ) {
-  if (isWukongStudioEndpoint(endpoint)) return "wukong";
   if (isApiMartEndpoint(endpoint)) return "apimart";
   if (provider === "codex-local") return "codex-local";
   return "";
@@ -1517,7 +1383,6 @@ function providerDefaults(providerId) {
     apiKey: "",
     quality: "",
     proxyUrl: "",
-    useSystemProxyForWukong: false,
     testEndpoint: "",
     extraHeaders: "",
     connectionStatus: "pending",
@@ -1532,23 +1397,15 @@ function providerDefaults(providerId) {
       extraBody: "",
     };
   }
-  return providerId === "wukong"
-    ? {
-        ...common,
-        provider: "wukong",
-        endpoint: WUKONG_ENDPOINT,
-        model: WUKONG_RECOMMENDED_PRODUCT,
-        size: "16:9",
-        extraBody: "",
-      }
-      : {
-        ...common,
-        provider: "apimart",
-        endpoint: APIMART_ENDPOINT,
-        model: APIMART_MODEL,
-        size: "16:9",
-        extraBody: '{"resolution":"1k"}',
-      };
+
+  return {
+    ...common,
+    provider: "apimart",
+    endpoint: APIMART_ENDPOINT,
+    model: APIMART_MODEL,
+    size: "16:9",
+    extraBody: '{"resolution":"1k"}',
+  };
 }
 
 function persistApiSettings() {
@@ -1570,7 +1427,6 @@ function persistApiSettings() {
 }
 
 function applyApiSettings(settings = {}) {
-  useSystemProxyForWukong = Boolean(settings.useSystemProxyForWukong);
   for (const key of [
     "endpoint",
     "editEndpoint",
@@ -1584,18 +1440,21 @@ function applyApiSettings(settings = {}) {
     "extraHeaders",
   ]) {
     if (settings[key] != null && apiFields[key]) {
-      apiFields[key].value =
-        key === "endpoint" ? wukongEndpointForDisplay(settings[key]) : settings[key];
+      apiFields[key].value = settings[key];
     }
   }
+  apiFields.apiMartVersion.value = settings.apiMartVersion || "sunburst";
   apiFields.provider.value = imageProviderMode(apiFields.endpoint.value, settings.provider);
   refreshApiProviderGuidance();
 }
 
 function switchApiProvider(providerId) {
-  if (!new Set(["codex-local", "wukong", "apimart"]).has(providerId)) return;
+  if (!["codex-local", "apimart"].includes(providerId)) return;
   const currentProviderId = providerProfileId();
-  if (currentProviderId) persistApiSettings();
+  if (currentProviderId) {
+    apiFields.provider.value = currentProviderId;
+    persistApiSettings();
+  }
 
   const profiles = readProviderProfiles();
   const settings = profiles[providerId] || providerDefaults(providerId);
@@ -1610,9 +1469,7 @@ function switchApiProvider(providerId) {
 
   const providerName = providerId === "codex-local"
     ? "本机 Codex"
-    : providerId === "wukong"
-      ? "悟空 API"
-      : "APIMart";
+    : "APIMart";
   const restored = Boolean(profiles[providerId]);
   setConnectionState(
     connectionVerified ? "verified" : connectionReachable ? "reachable" : "warning",
@@ -1637,11 +1494,15 @@ function switchApiProvider(providerId) {
 }
 
 function selectImageProvider(providerId) {
-  if (["codex-local", "wukong", "apimart"].includes(providerId)) {
+  if (["codex-local", "apimart"].includes(providerId)) {
     switchApiProvider(providerId);
     return;
   }
-  if (providerProfileId()) persistApiSettings();
+  const currentProviderId = providerProfileId();
+  if (currentProviderId) {
+    apiFields.provider.value = currentProviderId;
+    persistApiSettings();
+  }
   applyImageProviderPreset(providerId);
 }
 
@@ -1658,6 +1519,7 @@ function clearApiSettings() {
     editEndpoint: "",
     apiKey: "",
     model: "gpt-image-2",
+    apiMartVersion: "sunburst",
     size: "2048x1152",
     quality: "high",
     proxyUrl: "",
@@ -1674,7 +1536,6 @@ function clearApiSettings() {
   connectionVerified = false;
   connectionReachable = false;
   connectionConfigured = false;
-  useSystemProxyForWukong = false;
   setConnectionState("", "API 未配置");
   setTestResult("neutral", "本机 API 配置已清除");
   resetApiKeyVisibility();
@@ -1779,13 +1640,6 @@ async function apiRequest(url, options = {}) {
 }
 
 async function testConnection() {
-  let wukongKeyPrefixAdjusted = false;
-  if (isWukongStudioEndpoint(apiFields.endpoint.value)) {
-    const currentKey = apiFields.apiKey.value.trim();
-    const normalizedKey = normalizeWukongApiKey(currentKey);
-    wukongKeyPrefixAdjusted = Boolean(normalizedKey && normalizedKey !== currentKey);
-    if (wukongKeyPrefixAdjusted) apiFields.apiKey.value = normalizedKey;
-  }
   const settings = collectApiSettings();
   if (settings.provider !== "codex-local" && !settings.endpoint && !mockMode) {
     connectionVerified = false;
@@ -1823,52 +1677,27 @@ async function testConnection() {
       signal: controller.signal,
     });
     const adjustments = [];
-    if (wukongKeyPrefixAdjusted) adjustments.push("Key 已移除重复的 sk- 前缀");
     if (body.adjustedEndpoint) {
-      apiFields.endpoint.value =
-        body.providerMode === "wukong-studio"
-          ? wukongEndpointForDisplay(body.adjustedEndpoint)
-          : body.adjustedEndpoint;
+      apiFields.endpoint.value = body.adjustedEndpoint;
       adjustments.push(
-        body.providerMode === "wukong-studio"
-          ? "已自动匹配悟空生图路径"
-          : body.providerMode === "volcengine-seedream"
-            ? "已自动匹配豆包 Seedream 生图路径"
-            : body.providerMode === "apimart"
-              ? "已自动匹配 APIMart 异步生图路径"
+        body.providerMode === "volcengine-seedream"
+          ? "已自动匹配豆包 Seedream 生图路径"
+          : body.providerMode === "apimart"
+            ? "已自动匹配 APIMart 异步生图路径"
             : "已匹配图片生成路径",
       );
     }
     if (body.adjustedModel) {
       apiFields.model.value = body.adjustedModel;
-      adjustments.push(
-        body.providerMode === "wukong-studio"
-          ? `产品改为 ${body.adjustedModel}`
-          : `模型改为 ${body.adjustedModel}`,
-      );
-    }
-    if (Array.isArray(body.products) && body.products.length) {
-      populateWukongProducts(body.products);
-    }
-    if (body.studioLimits?.max_parallel_image) {
-      wukongMaxParallel = Math.max(
-        1,
-        Math.min(3, Number.parseInt(body.studioLimits.max_parallel_image, 10) || 3),
-      );
-      configureConcurrencyOptions();
+      adjustments.push(`模型改为 ${body.adjustedModel}`);
     }
     if (body.adjustedSize) {
       apiFields.size.value = body.adjustedSize;
-      adjustments.push(
-        body.providerMode === "wukong-studio"
-          ? `比例改为 ${body.adjustedSize}`
-          : `尺寸改为 ${body.adjustedSize}`,
-      );
+      adjustments.push(`输出尺寸改为 ${body.adjustedSize}`);
     }
     connectionVerified = Boolean(body.verified);
     connectionReachable = Boolean(body.ok);
     connectionConfigured = true;
-    useSystemProxyForWukong = body.networkRoute === "system-proxy";
     apiFields.provider.value = body.providerMode === "codex-local"
       ? "codex-local"
       : body.providerMode === "volcengine-seedream"
@@ -1887,15 +1716,11 @@ async function testConnection() {
   } catch (error) {
     connectionVerified = false;
     connectionReachable = false;
-    const message =
-      wukongKeyPrefixAdjusted && /401|403|鉴权/.test(String(error?.message || ""))
-        ? "已自动移除 API Key 中重复的 sk- 前缀，但鉴权仍失败。请作废已暴露的旧 Key，并重新创建一把已启用的“生图组”Key。"
-        : error.message;
     setTestResult(
       "error",
       error?.name === "AbortError"
         ? "连接检测超过 28 秒，已自动停止。请确认代理软件正在运行后重试。"
-        : message,
+        : error.message,
     );
     setConnectionState("error", "连接失败");
   } finally {
@@ -1949,6 +1774,13 @@ async function generateOne(id, { silent = false, onBatchHalt = null } = {}) {
     return false;
   }
   const settings = collectApiSettings();
+  if (slide.pendingTask && settings.provider !== "apimart") {
+    if (!silent) {
+      openApiDialog();
+      setTestResult("neutral", "请切换到 APIMart 后继续取回已提交的任务。");
+    }
+    return false;
+  }
   if (settings.provider !== "codex-local" && !settings.endpoint && !mockMode) {
     slide.status = "error";
     slide.error = "请先在右上角“接口设置”中配置自己的 API。";
@@ -1989,7 +1821,7 @@ async function generateOne(id, { silent = false, onBatchHalt = null } = {}) {
         visualPrompt: defaultVisualPrompt(slide),
         globalPrompt: projectFields.globalPrompt.value.trim(),
         ...referencePayload,
-        existingWukongTask: slide.pendingTask,
+        existingTask: slide.pendingTask,
       }),
     });
     if (previousImageDataUrl) rememberSlideHistory(slide);
@@ -2631,7 +2463,9 @@ async function restoreArchiveProject(id, button) {
       slide.prompt = saved.prompt || "";
       slide.pageStylePrompt = saved.pageStylePrompt || slide.pageStylePrompt;
       slide.error = "";
-      slide.pendingTask = saved.pendingTask || null;
+      slide.pendingTask = saved.pendingTask?.taskId && /^apimart:/i.test(saved.pendingTask.productId)
+        ? saved.pendingTask
+        : null;
       slide.history = [];
       for (const version of (saved.history || []).slice(0, MAX_SLIDE_HISTORY)) {
         if (!version.imageBlob) continue;
@@ -2724,9 +2558,12 @@ async function removeArchivedProject(id, title) {
 }
 
 async function boot() {
+  let hasSavedSettings = false;
   try {
     const savedSettings = JSON.parse(localStorage.getItem(settingsStorageKey) || "null");
-    if (savedSettings) {
+    const supportedProviders = ["custom", "codex-local", "apimart", "volcengine-seedream"];
+    if (savedSettings && (!savedSettings.provider || supportedProviders.includes(savedSettings.provider))) {
+      hasSavedSettings = true;
       applyApiSettings(savedSettings);
       lastApiEndpoint = savedSettings.endpoint || "";
       const savedConnectionStatus = normalizeStoredConnectionStatus(
@@ -2758,11 +2595,16 @@ async function boot() {
     if (!codexLocal && !apiFields.editEndpoint.value) {
       apiFields.editEndpoint.value = config.editEndpoint || "";
     }
-    if (!codexLocal && !apiFields.model.value) apiFields.model.value = config.model || "";
-    if (!codexLocal && !apiFields.size.value) {
-      apiFields.size.value = config.size || "2048x1152";
+    if (!codexLocal && (!hasSavedSettings || !apiFields.model.value) && config.model) {
+      apiFields.model.value = config.model;
     }
-    if (!codexLocal && !apiFields.quality.value) {
+    const apimart = isApiMartEndpoint(apiFields.endpoint.value);
+    if (!codexLocal && (!hasSavedSettings || !apiFields.size.value)) {
+      apiFields.size.value = apimart ? "16:9" : config.size || "2048x1152";
+    }
+    if (apimart && !hasSavedSettings && apiFields.model.value.trim().toLowerCase() === APIMART_EXT_MODEL) {
+      apiFields.quality.value = "max";
+    } else if (!codexLocal && !apiFields.quality.value && !apimart) {
       apiFields.quality.value = config.quality || "high";
     }
     apiFields.provider.value = imageProviderMode(
@@ -2826,18 +2668,21 @@ $("#testConnectionButton").addEventListener("click", testConnection);
 apiFields.provider.addEventListener("change", () => {
   selectImageProvider(apiFields.provider.value);
 });
-$("#useWukongPreset")?.addEventListener("click", () => switchApiProvider("wukong"));
 $("#useApiMartPreset")?.addEventListener("click", () => switchApiProvider("apimart"));
 $("#useCodexLocalPreset")?.addEventListener("click", () => switchApiProvider("codex-local"));
-$("#wukongProduct").addEventListener("change", (event) => {
-  apiFields.model.value = event.target.value;
-  updateWukongCostEstimate();
-  connectionVerified = false;
-  connectionReachable = false;
-  connectionConfigured = false;
-  setTestResult("neutral", "生图模型已修改，请重新检测连接");
-  setConnectionState("warning", "API 待检测");
+$("#apiMartModel").addEventListener("change", (event) => {
+  const model = event.target.value;
+  apiFields.model.value = model === "custom" ? "" : model;
+  if (model === APIMART_EXT_MODEL) {
+    apiFields.quality.value = "max";
+  } else if (apiFields.quality.selectedOptions[0]?.hasAttribute("data-apimart-ext")) {
+    apiFields.quality.value = "";
+  }
+  refreshApiProviderGuidance();
+  apiFields.model.dispatchEvent(new Event("input"));
+  if (model === "custom") apiFields.model.focus();
 });
+apiFields.model.addEventListener("change", refreshApiProviderGuidance);
 $("#seedreamModelPreset").addEventListener("change", (event) => {
   const custom = $("#seedreamCustomModel");
   custom.hidden = event.target.value !== "custom";
@@ -2991,9 +2836,6 @@ for (const field of Object.values(apiFields)) {
   const eventName = field.tagName === "SELECT" ? "change" : "input";
   field.addEventListener(eventName, () => {
     if (field === apiFields.endpoint) refreshApiProviderGuidance();
-    if (field === apiFields.endpoint || field === apiFields.proxyUrl) {
-      useSystemProxyForWukong = false;
-    }
     connectionVerified = false;
     connectionReachable = false;
     connectionConfigured = false;

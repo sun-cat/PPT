@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import {
   buildSlidePrompt,
   generateSlideImage,
-  isWukongStudioEndpoint,
   normalizeProxyUrl,
   testImageApiConnection,
 } from "./lib/image-api.mjs";
@@ -213,19 +212,6 @@ function detectSystemProxyUrl() {
   return "";
 }
 
-function resolveImageProxyUrl(
-  explicitValue = "",
-  endpoint = "",
-  useSystemProxyForWukong = false,
-) {
-  const explicitProxy = String(explicitValue || "").trim();
-  if (explicitProxy) return explicitProxy;
-  if (isWukongStudioEndpoint(endpoint)) {
-    return useSystemProxyForWukong ? resolveProxyUrl() : "";
-  }
-  return resolveProxyUrl();
-}
-
 function resolveTextProxyUrl(explicitValue = "") {
   return (
     String(explicitValue || "").trim() ||
@@ -341,20 +327,17 @@ async function handleRequest(request, response) {
             editEndpoint: input.editEndpoint || process.env.IMAGE_EDIT_API_URL,
             apiKey: input.apiKey || process.env.IMAGE_API_KEY,
             model: input.model || process.env.IMAGE_MODEL || "",
+            apiMartVersion: input.apiMartVersion,
             size: input.size || process.env.IMAGE_API_SIZE || "2048x1152",
             quality: input.quality || process.env.IMAGE_API_QUALITY || "",
             prompt,
             extraBody: parseObject(input.extraBody, "额外请求参数"),
             extraHeaders: parseObject(input.extraHeaders, "额外请求头"),
-            proxyUrl: resolveImageProxyUrl(
-              input.proxyUrl,
-              imageEndpoint,
-              Boolean(input.useSystemProxyForWukong),
-            ),
+            proxyUrl: resolveProxyUrl(input.proxyUrl),
             referenceImageDataUrl: input.referenceImageDataUrl || "",
             referenceImageName: input.referenceImageName || "",
           }, {
-            existingWukongTask: input.existingWukongTask || null,
+            existingTask: input.existingTask || null,
           });
 
     sendJson(response, 200, { imageDataUrl, prompt });
@@ -369,34 +352,15 @@ async function handleRequest(request, response) {
       return;
     }
     const imageEndpoint = input.endpoint || process.env.IMAGE_API_URL;
-    const explicitProxy = String(input.proxyUrl || "").trim();
-    const useSavedSystemProxy = Boolean(input.useSystemProxyForWukong);
-    const primaryProxy = resolveImageProxyUrl(
-      explicitProxy,
-      imageEndpoint,
-      useSavedSystemProxy,
-    );
-    const fallbackProxy =
-      isWukongStudioEndpoint(imageEndpoint) && !explicitProxy && !primaryProxy
-        ? resolveProxyUrl()
-        : "";
     const result = await testImageApiConnection({
       endpoint: imageEndpoint,
       testEndpoint: input.testEndpoint || "",
       apiKey: input.apiKey || process.env.IMAGE_API_KEY,
       model: input.model || process.env.IMAGE_MODEL || "",
       extraHeaders: parseObject(input.extraHeaders, "额外请求头"),
-      proxyUrl: primaryProxy,
-      fallbackProxyUrl: fallbackProxy,
+      proxyUrl: resolveProxyUrl(input.proxyUrl),
     });
-    sendJson(response, 200, {
-      ...result,
-      networkRoute: explicitProxy
-        ? "manual-proxy"
-        : result.proxyUsed
-          ? "system-proxy"
-          : "direct",
-    });
+    sendJson(response, 200, result);
     return;
   }
 
@@ -536,13 +500,13 @@ const server = http.createServer((request, response) => {
       const payload = {
         error: error.message || "服务器处理失败。",
       };
-      if (error.wukongTaskPending && error.wukongTaskId) {
+      if (error.taskPending && error.taskId) {
         payload.pendingTask = {
-          taskId: String(error.wukongTaskId),
-          productId: String(error.wukongProductId || ""),
+          taskId: String(error.taskId),
+          productId: String(error.taskProductId || ""),
         };
       }
-      if (error.wukongTaskFinal) payload.taskFinal = true;
+      if (error.taskFinal) payload.taskFinal = true;
       sendJson(response, error.statusCode || 500, payload);
     } else {
       response.destroy();

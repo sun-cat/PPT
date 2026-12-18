@@ -8,12 +8,9 @@ import {
   generateSlideImage,
   isApiMartEndpoint,
   isVolcengineSeedreamEndpoint,
-  isWukongStudioEndpoint,
   normalizeImageEndpoint,
   normalizeProxyUrl,
   normalizeVolcengineSeedreamEndpoint,
-  normalizeWukongApiKey,
-  normalizeWukongStudioBase,
   testImageApiConnection,
 } from "../lib/image-api.mjs";
 
@@ -336,6 +333,74 @@ test("submits and polls an APIMart GPT Image 2 task", async () => {
   assert.equal(result, "data:image/png;base64,YWJj");
 });
 
+test("submits APIMart GPT Image 2.6 Ext with its default and selected settings", async () => {
+  const endpoint = "https://api.apimart.ai/v1";
+  const referenceImageDataUrl = "data:image/png;base64,YWJj";
+  for (const { settings, expected } of [
+    {
+      settings: {},
+      expected: { version: "sunburst", quality: "max", complexity: "high", resolution: "1k" },
+    },
+    {
+      settings: {
+        apiMartVersion: "flare",
+        quality: "xhigh",
+        extraBody: { resolution: "2K" },
+        referenceImageDataUrl,
+      },
+      expected: {
+        version: "flare",
+        quality: "xhigh",
+        complexity: "high",
+        resolution: "2k",
+        image_urls: [referenceImageDataUrl],
+      },
+    },
+  ]) {
+    const calls = [];
+    const result = await generateSlideImage(
+      {
+        endpoint,
+        model: "gpt-image-2.6-ext",
+        size: "16:9",
+        prompt: "slide prompt",
+        ...settings,
+      },
+      {
+        pollIntervalMs: 0,
+        fetchImpl: async (url, options) => {
+          calls.push([String(url), options.method]);
+          if (String(url).endsWith("/images/generations")) {
+            assert.deepEqual(JSON.parse(options.body), {
+              model: "gpt-image-2.6-ext",
+              prompt: "slide prompt",
+              n: 1,
+              size: "16:9",
+              ...expected,
+            });
+            return Response.json({ data: [{ task_id: "task_ext" }] });
+          }
+          if (String(url).endsWith("/tasks/task_ext")) {
+            return Response.json({
+              data: {
+                status: "completed",
+                result: { images: [{ url: ["https://cdn.example.com/ext.png"] }] },
+              },
+            });
+          }
+          return new Response("abc", { headers: { "content-type": "image/png" } });
+        },
+      },
+    );
+    assert.deepEqual(calls, [
+      [endpoint + "/images/generations", "POST"],
+      [endpoint + "/tasks/task_ext", "GET"],
+      ["https://cdn.example.com/ext.png", "GET"],
+    ]);
+    assert.equal(result, "data:image/png;base64,YWJj");
+  }
+});
+
 test("uploads an APIMart reference image before submitting the task", async () => {
   const calls = [];
   const result = await generateSlideImage(
@@ -391,7 +456,7 @@ test("resumes an APIMart task without submitting it again", async () => {
     },
     {
       pollIntervalMs: 0,
-      existingWukongTask: {
+      existingTask: {
         taskId: "task_resume_fixture",
         productId: "apimart:gpt-image-2",
       },
@@ -454,477 +519,6 @@ test("sends a multipart image edit request when a reference image is present", a
   assert.equal(captured.options.body.get("n"), "1");
   assert.equal(captured.options.body.get("image[]").type, "image/png");
   assert.equal(result, "data:image/png;base64,ZGVm");
-});
-
-test("normalizes Wukong image endpoints to the studio API", () => {
-  assert.equal(isWukongStudioEndpoint("https://wkapi.work/v1"), true);
-  assert.equal(
-    normalizeWukongStudioBase("https://wkapi.work/v1/images/generations"),
-    "https://wkapi.work/api/v1/studio",
-  );
-  assert.equal(
-    normalizeWukongStudioBase("https://proxy.example.com/api/v1/studio/submit"),
-    "https://proxy.example.com/api/v1/studio",
-  );
-});
-
-test("removes only duplicated Wukong API key prefixes", () => {
-  assert.equal(normalizeWukongApiKey(" sk-sk-example "), "sk-example");
-  assert.equal(normalizeWukongApiKey("sk-sk-sk-example"), "sk-example");
-  assert.equal(normalizeWukongApiKey("sk-example"), "sk-example");
-});
-
-test("submits and polls a Wukong GPT-Image-2 task", async () => {
-  const calls = [];
-  let pollCount = 0;
-  const result = await generateSlideImage(
-    {
-      endpoint: "https://wkapi.work/v1",
-      apiKey: "sk-sk-test-key",
-      model: "image_gptImage2",
-      size: "1536x1024",
-      quality: "high",
-      prompt: "make a 16:9 slide",
-    },
-    {
-      pollIntervalMs: 0,
-      timeoutMs: 1_000,
-      fetchImpl: async (url, options = {}) => {
-        const href = String(url);
-        calls.push({ href, options });
-        if (href.endsWith("/submit")) {
-          return new Response(JSON.stringify({ task_id: "task-1" }), { status: 200 });
-        }
-        if (href.includes("/poll?")) {
-          pollCount += 1;
-          return new Response(
-            JSON.stringify(
-              pollCount === 1
-                ? { status: "processing" }
-                : { status: "succeeded", url: "https://cdn.example.com/result.png" },
-            ),
-            { status: 200 },
-          );
-        }
-        if (href === "https://cdn.example.com/result.png") {
-          return new Response(Buffer.from("abc"), {
-            status: 200,
-            headers: { "content-type": "image/png" },
-          });
-        }
-        throw new Error(`Unexpected URL: ${href}`);
-      },
-    },
-  );
-
-  const submit = calls.find((call) => call.href.endsWith("/submit"));
-  assert.equal(submit.href, "https://wkapi.work/api/v1/studio/submit");
-  assert.equal(submit.options.headers.authorization, "Bearer sk-test-key");
-  assert.deepEqual(JSON.parse(submit.options.body), {
-    product_id: "image_gptImage2",
-    payload: { prompt: "make a 16:9 slide", size: "16:9" },
-    wait: false,
-  });
-  assert.equal(pollCount, 2);
-  assert.equal(result, "data:image/png;base64,YWJj");
-});
-
-test("submits NanoBanana 2 with its documented product_id and 16:9 ratio", async () => {
-  const calls = [];
-  await generateSlideImage(
-    {
-      endpoint: "https://wkapi.work",
-      apiKey: "test-fixture-key",
-      model: "image_nanoBanana2",
-      size: "16:9",
-      quality: "high",
-      prompt: "make a 16:9 slide",
-    },
-    {
-      pollIntervalMs: 0,
-      timeoutMs: 1_000,
-      fetchImpl: async (url, options = {}) => {
-        const href = String(url);
-        calls.push({ href, options });
-        if (href.endsWith("/submit")) {
-          return new Response(JSON.stringify({ task_id: "task-nano" }), { status: 200 });
-        }
-        if (href.includes("/poll?")) {
-          return new Response(
-            JSON.stringify({ status: "succeeded", url: "data:image/png;base64,YWJj" }),
-            { status: 200 },
-          );
-        }
-        throw new Error(`Unexpected URL: ${href}`);
-      },
-    },
-  );
-
-  const submit = calls.find((call) => call.href.endsWith("/submit"));
-  assert.deepEqual(JSON.parse(submit.options.body), {
-    product_id: "image_nanoBanana2",
-    payload: {
-      prompt: "make a 16:9 slide",
-      aspectRatio: "16:9",
-      size: "2K",
-    },
-    wait: false,
-  });
-});
-
-test("resumes an existing Wukong task without submitting or charging again", async () => {
-  const calls = [];
-  const result = await generateSlideImage(
-    {
-      endpoint: "https://wkapi.work",
-      apiKey: "test-fixture-key",
-      model: "image_nanoBanana2",
-      size: "16:9",
-      prompt: "resume the paid task",
-    },
-    {
-      existingWukongTask: {
-        taskId: "already-paid-task",
-        productId: "image_nanoBanana2",
-      },
-      pollIntervalMs: 0,
-      timeoutMs: 1_000,
-      fetchImpl: async (url, options = {}) => {
-        const href = String(url);
-        calls.push({ href, options });
-        if (href.includes("/poll?")) {
-          return new Response(
-            JSON.stringify({ status: "succeeded", url: "data:image/png;base64,YWJj" }),
-            { status: 200 },
-          );
-        }
-        throw new Error(`A resumed task must not submit again: ${href}`);
-      },
-    },
-  );
-
-  assert.equal(calls.some((call) => call.href.endsWith("/submit")), false);
-  assert.match(calls[0].href, /task_id=already-paid-task/);
-  assert.equal(result, "data:image/png;base64,YWJj");
-});
-
-test("returns the submitted task id when polling repeatedly loses the network", async () => {
-  let pollCount = 0;
-  await assert.rejects(
-    generateSlideImage(
-      {
-        endpoint: "https://wkapi.work",
-        apiKey: "test-fixture-key",
-        model: "image_nanoBanana2",
-        size: "16:9",
-        prompt: "keep the task id",
-      },
-      {
-        pollIntervalMs: 0,
-        timeoutMs: 2_000,
-        fetchImpl: async (url) => {
-          const href = String(url);
-          if (href.endsWith("/submit")) {
-            return new Response(JSON.stringify({ task_id: "recover-me" }), { status: 200 });
-          }
-          if (href.includes("/poll?")) {
-            pollCount += 1;
-            throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
-          }
-          throw new Error(`Unexpected URL: ${href}`);
-        },
-      },
-    ),
-    (error) => {
-      assert.equal(error.wukongTaskPending, true);
-      assert.equal(error.wukongTaskId, "recover-me");
-      assert.equal(error.wukongProductId, "image_nanoBanana2");
-      return true;
-    },
-  );
-  assert.ok(pollCount > 1);
-});
-
-test("retries Wukong polling after a transient reset without resubmitting the paid task", async () => {
-  let submitCount = 0;
-  let pollCount = 0;
-  const result = await generateSlideImage(
-    {
-      endpoint: "https://wkapi.work",
-      apiKey: "sk-test-key",
-      model: "image_gptImage2",
-      size: "16:9",
-      prompt: "make a stable slide",
-    },
-    {
-      pollIntervalMs: 0,
-      timeoutMs: 5_000,
-      fetchImpl: async (url) => {
-        const href = String(url);
-        if (href.endsWith("/submit")) {
-          submitCount += 1;
-          return new Response(JSON.stringify({ task_id: "task-stable" }), { status: 200 });
-        }
-        if (href.includes("/poll?")) {
-          pollCount += 1;
-          if (pollCount === 1) {
-            return disconnectedResponse({ "content-type": "application/json" });
-          }
-          return new Response(
-            JSON.stringify({ status: "succeeded", url: "data:image/png;base64,YWJj" }),
-            { status: 200 },
-          );
-        }
-        throw new Error(`Unexpected URL: ${href}`);
-      },
-    },
-  );
-
-  assert.equal(submitCount, 1);
-  assert.equal(pollCount, 2);
-  assert.equal(result, "data:image/png;base64,YWJj");
-});
-
-test("uploads a reference image before submitting a Wukong task", async () => {
-  const calls = [];
-  const result = await generateSlideImage(
-    {
-      endpoint: "https://wkapi.work/api/v1/studio",
-      apiKey: "sk-sk-test-key",
-      model: "image_gptImage2",
-      size: "16:9",
-      prompt: "redesign the reference",
-      referenceImageDataUrl: "data:image/png;base64,YWJj",
-      referenceImageName: "参考图.png",
-    },
-    {
-      pollIntervalMs: 0,
-      timeoutMs: 1_000,
-      fetchImpl: async (url, options = {}) => {
-        const href = String(url);
-        calls.push({ href, options });
-        if (href.endsWith("/upload-image")) {
-          return new Response(JSON.stringify({ url: "https://cdn.example.com/reference.png" }), {
-            status: 200,
-          });
-        }
-        if (href.endsWith("/submit")) {
-          return new Response(JSON.stringify({ task_id: "task-ref" }), { status: 200 });
-        }
-        if (href.includes("/poll?")) {
-          return new Response(
-            JSON.stringify({ status: "succeeded", url: "data:image/png;base64,ZGVm" }),
-            { status: 200 },
-          );
-        }
-        throw new Error(`Unexpected URL: ${href}`);
-      },
-    },
-  );
-
-  const upload = calls.find((call) => call.href.endsWith("/upload-image"));
-  assert.ok(upload.options.body instanceof FormData);
-  assert.equal(upload.options.body.get("file").type, "image/png");
-  const submit = calls.find((call) => call.href.endsWith("/submit"));
-  assert.deepEqual(JSON.parse(submit.options.body).payload.urls, [
-    "https://cdn.example.com/reference.png",
-  ]);
-  assert.equal(result, "data:image/png;base64,ZGVm");
-});
-
-test("retries and reuses the same Wukong reference upload without repeating paid submits", async () => {
-  let uploadCount = 0;
-  let submitCount = 0;
-  const fetchImpl = async (url, options = {}) => {
-    const href = String(url);
-    if (href.endsWith("/upload-image")) {
-      uploadCount += 1;
-      if (uploadCount === 1) throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
-      return new Response(JSON.stringify({ url: "https://cdn.example.com/cached-reference.png" }), {
-        status: 200,
-      });
-    }
-    if (href.endsWith("/submit")) {
-      submitCount += 1;
-      return new Response(JSON.stringify({ task_id: `task-cache-${submitCount}` }), { status: 200 });
-    }
-    if (href.includes("/poll?")) {
-      return new Response(
-        JSON.stringify({ status: "succeeded", url: "data:image/png;base64,Z2hp" }),
-        { status: 200 },
-      );
-    }
-    throw new Error(`Unexpected URL: ${href}`);
-  };
-  const config = {
-    endpoint: "https://wkapi.work/api/v1/studio",
-    apiKey: "sk-test-cache-key",
-    model: "image_gptImage2",
-    size: "16:9",
-    prompt: "reuse the reference",
-    referenceImageDataUrl: "data:image/png;base64,YWJjZA==",
-    referenceImageName: "缓存参考图.png",
-  };
-
-  const first = await generateSlideImage(config, {
-    pollIntervalMs: 0,
-    timeoutMs: 5_000,
-    fetchImpl,
-  });
-  const second = await generateSlideImage(
-    { ...config, prompt: "reuse the reference on another slide" },
-    { pollIntervalMs: 0, timeoutMs: 5_000, fetchImpl },
-  );
-
-  assert.equal(first, "data:image/png;base64,Z2hp");
-  assert.equal(second, "data:image/png;base64,Z2hp");
-  assert.equal(uploadCount, 2);
-  assert.equal(submitCount, 2);
-});
-
-test("detects the Wukong catalog without generating an image", async () => {
-  const result = await testImageApiConnection(
-    {
-      endpoint: "https://wkapi.work/v1",
-      apiKey: "sk-sk-test-key",
-      model: "gpt-image-1.5",
-    },
-    {
-      fetchImpl: async (url, options) => {
-        const href = String(url);
-        assert.equal(options.method, "GET");
-        assert.equal(options.headers.authorization, "Bearer sk-test-key");
-        if (href.includes("/poll?")) {
-          assert.equal(
-            href,
-            "https://wkapi.work/api/v1/studio/poll?task_id=codex-connection-test",
-          );
-          return new Response(JSON.stringify({ detail: "task not found" }), {
-            status: 502,
-          });
-        }
-        assert.equal(href, "https://wkapi.work/api/v1/studio/catalog");
-        return new Response(
-          JSON.stringify({
-            studio_limits: { max_parallel_image: 3 },
-            main: {
-              image: [
-                {
-                  id: "image_gptImage2",
-                  name: "GPT-Image-2",
-                  price: "0.15 元/张",
-                },
-              ],
-            },
-          }),
-          { status: 200 },
-        );
-      },
-    },
-  );
-
-  assert.equal(result.verified, false);
-  assert.equal(result.providerMode, "wukong-studio");
-  assert.equal(result.adjustedEndpoint, "https://wkapi.work/api/v1/studio");
-  assert.equal(result.adjustedModel, "image_gptImage2");
-  assert.equal(result.adjustedSize, "16:9");
-  assert.equal(result.products[0].id, "image_gptImage2");
-  assert.equal(result.studioLimits.max_parallel_image, 3);
-  assert.match(result.message, /0\.15 元\/张/);
-  assert.match(result.message, /无法在不提交付费任务/);
-});
-
-test("rejects a Wukong key when the protected poll endpoint returns 401", async () => {
-  await assert.rejects(
-    testImageApiConnection(
-      {
-        endpoint: "https://wkapi.work/api/v1/studio",
-        apiKey: "invalid-test-token",
-      },
-      {
-        fetchImpl: async (url) => {
-          const href = String(url);
-          if (href.endsWith("/catalog")) {
-            return new Response(
-              JSON.stringify({
-                main: {
-                  image: [{ id: "image_gptImage2", name: "GPT-Image-2" }],
-                },
-              }),
-              { status: 200 },
-            );
-          }
-          return new Response(JSON.stringify({ detail: "unauthorized" }), {
-            status: 401,
-          });
-        },
-      },
-    ),
-    /鉴权失败（HTTP 401）/,
-  );
-});
-
-test("falls back to the system proxy for a safe Wukong connection check", async () => {
-  let attempts = 0;
-  const result = await testImageApiConnection(
-    {
-      endpoint: "https://wkapi.work",
-      apiKey: "sk-test-key",
-      fallbackProxyUrl: "http://127.0.0.1:7897",
-    },
-    {
-      fetchImpl: async (url, options) => {
-        attempts += 1;
-        if (!options.dispatcher) {
-          throw new TypeError("fetch failed", { cause: { code: "ENETUNREACH" } });
-        }
-        if (String(url).endsWith("/catalog")) {
-          return new Response(
-            JSON.stringify({
-              main: { image: [{ id: "image_gptImage2", name: "GPT-Image-2" }] },
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response(JSON.stringify({ detail: "task not found" }), { status: 404 });
-      },
-    },
-  );
-
-  assert.equal(attempts, 3);
-  assert.equal(result.proxyUsed, true);
-  assert.equal(result.proxyFallbackUsed, true);
-  assert.match(result.message, /已自动切换到系统代理/);
-});
-
-test("does not bypass an explicitly configured Wukong proxy", async () => {
-  let directAttemptSeen = false;
-  const result = await testImageApiConnection(
-    {
-      endpoint: "https://wkapi.work",
-      apiKey: "sk-test-key",
-      proxyUrl: "http://127.0.0.1:7897",
-      fallbackProxyUrl: "http://127.0.0.1:8888",
-    },
-    {
-      fetchImpl: async (url, options) => {
-        directAttemptSeen ||= !options.dispatcher;
-        if (String(url).endsWith("/catalog")) {
-          return new Response(
-            JSON.stringify({
-              main: { image: [{ id: "image_gptImage2", name: "GPT-Image-2" }] },
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response(JSON.stringify({ detail: "task not found" }), { status: 404 });
-      },
-    },
-  );
-
-  assert.equal(directAttemptSeen, false);
-  assert.equal(result.proxyUsed, true);
-  assert.equal(result.proxyFallbackUsed, undefined);
 });
 
 test("verifies API connectivity without generating an image", async () => {
@@ -1075,30 +669,25 @@ test("keeps the service request ID when the generation response body disconnects
 });
 
 test("preserves a submitted task ID when its image cannot be downloaded", async () => {
-  for (const [endpoint, submission, productId] of [
-    ["https://wkapi.work", { task_id: "recover-me" }, "image_nanoBanana2"],
-    ["https://api.aiuxu.com/v1", { data: [{ task_id: "recover-me" }] }, "apimart:gpt-image-2"],
-  ]) {
-    const methods = [];
-    await assert.rejects(
-      generateSlideImage(
-        { endpoint, prompt: "test" },
-        {
-          pollIntervalMs: 0,
-          fetchImpl: async (url, { method }) => {
-            methods.push(method);
-            if (method === "POST") return Response.json(submission);
-            if (String(url) === "https://cdn.example.com/result.png") {
-              return new Response(null, { status: 404 });
-            }
-            return Response.json({ url: "https://cdn.example.com/result.png" });
-          },
+  const methods = [];
+  await assert.rejects(
+    generateSlideImage(
+      { endpoint: "https://api.aiuxu.com/v1", model: "gpt-image-2.6-ext", prompt: "test" },
+      {
+        pollIntervalMs: 0,
+        fetchImpl: async (url, { method }) => {
+          methods.push(method);
+          if (method === "POST") return Response.json({ data: [{ task_id: "recover-me" }] });
+          if (String(url) === "https://cdn.example.com/result.png") {
+            return new Response(null, { status: 404 });
+          }
+          return Response.json({ url: "https://cdn.example.com/result.png" });
         },
-      ),
-      { wukongTaskPending: true, wukongTaskId: "recover-me", wukongProductId: productId },
-    );
-    assert.deepEqual(methods, ["POST", "GET", "GET"]);
-  }
+      },
+    ),
+    { taskPending: true, taskId: "recover-me", taskProductId: "apimart:gpt-image-2.6-ext" },
+  );
+  assert.deepEqual(methods, ["POST", "GET", "GET"]);
 });
 
 test("retries a safe connection check once after a transient network error", async () => {

@@ -188,7 +188,6 @@ Seedream 5.0 Lite、5.0、4.5、4.0，也可以填写控制台提供的图片 Mo
 - 允许在高级设置中手动填写代理地址；留空时自动检测，没有代理时保持直连。
 - 允许在高级设置中填写服务商指定的独立检测地址。
 - 上传参考图后，自动从 `/images/generations` 推导 `/images/edits`；服务商路径不同可以单独填写“参考图编辑 API 地址”。
-- 识别到悟空API域名或 `/api/v1/studio` 路径时，自动改用创作台 `/catalog` 做无费用检测。学员界面只需填写 `https://wkapi.work`，完整 Studio 路径由系统内部补全。
 
 连接检测不会生成图片；如果服务商没有模型列表接口，系统会提示“服务器可访问”，最终以实际生成为准。
 
@@ -290,24 +289,13 @@ API 设置、当前草稿和课件时光舱保存在浏览器针对 `http://127.
 
 如果服务商字段不同，可以在“接口设置 → 高级设置”中添加额外请求参数和请求头。
 
-### 悟空API创作台
+### APIMart 生图
 
-悟空API的生图不是 `/v1/images/generations`，而是异步创作台协议。学员只需填写 `https://wkapi.work` 和自己的“生图组”Key，点击“检测连接”即可。系统内部会自动使用：
+在“接口设置”选择 APIMart 并填写自己的 API Key。打开“高级设置”，可在 GPT Image 2、GPT Image 2 官方通道、GPT Image 2.6 Ext 之间切换，也可填写自定义模型名称。
 
-```text
-Base URL: https://wkapi.work/api/v1/studio
-产品 ID: image_gptImage2
-输出比例: 16:9
-```
+GPT Image 2.6 Ext 默认使用 `version: "sunburst"`、`quality: "max"`、`complexity: "high"`，输出比例为 16:9，分辨率为 1K。版本和质量可在高级设置中选择，额外请求参数中的 `resolution` 支持 `1k`、`2k`、`4k`。提交后工具会自动查询任务，有参考图时随请求传入。
 
-实际生成流程为：
-
-1. `POST /submit` 提交 `image_gptImage2` 任务。
-2. 每 4 秒调用 `GET /poll?task_id=...&product_id=image_gptImage2` 查询状态。
-3. 成功后下载结果 URL，并转成当前课件和 PPT 使用的本地图片数据。
-4. 有参考图时，先通过 `/api/v1/ai/test-page/upload-image` 上传，再把返回的公网 URL 放入 `payload.urls`。
-
-连接检测只读取 `/catalog`，不会生成图片或扣费；实际成功出图时按悟空控制台显示的产品单价扣费。悟空的 `size` 表示输出比例，因此工具会使用 `16:9`，不会发送 OpenAI Images 的像素尺寸或 `quality` 字段。
+### OpenAI 兼容参考图接口
 
 上传参考图后，系统改用 `multipart/form-data` 调用图片编辑端点，并按标准字段提交：
 

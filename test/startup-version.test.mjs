@@ -13,8 +13,6 @@ const html = fs.readFileSync("public/index.html", "utf8");
 test("启动器按版本识别旧后台并优先保留固定端口上的本机数据", () => {
   assert.equal(packageInfo.version, "6.9.2");
   assert.match(server, /service: "shengcai-mini-ppt", version: appVersion/);
-  assert.match(server, /useSystemProxyForWukong \? resolveProxyUrl\(\) : ""/);
-  assert.match(server, /fallbackProxyUrl: fallbackProxy/);
   assert.match(windowsLauncher, /expectedVersion/);
   assert.match(windowsLauncher, /3210\.\.3220/);
   assert.match(windowsLauncher, /To preserve browser API settings and courseware archives/);
@@ -78,7 +76,7 @@ test("生成页面提供单页页纲及风格编辑，并只重置当前页面",
   assert.match(html, /data-edit-mode="outline">修改页纲/);
   assert.match(html, /data-edit-mode="style">修改风格和元素/);
   assert.match(html, /保存后只有这一页需要重新生成/);
-  assert.match(html, /app\.js\?v=20261124-image-recovery/);
+  assert.match(html, /app\.js\?v=apimart-models/);
   assert.match(app, /projectFields\.scriptInput\.value = slidesToScript\(slides\)/);
   assert.match(app, /updatePageStyleScript\(/);
   assert.match(app, /function resetEditedSlide\(slide\)/);
@@ -101,49 +99,23 @@ test("单页历史可以预览和恢复完整版本，且不会调用生图接�
   assert.doesNotMatch(restoreSource, /generateOne\(|\/api\/generate-image|apiRequest\(/);
 });
 
-test("悟空生图可选择具体 product_id 并限制安全并发", () => {
-  const app = fs.readFileSync("public/app.js", "utf8");
-  const queue = fs.readFileSync("public/generation-queue.js", "utf8");
-  assert.match(html, /id="wukongProduct"/);
-  assert.match(html, /image_nanoBanana2/);
-  assert.match(html, /image_gptImage2/);
-  assert.match(html, /image_nanoBanana_pro/);
-  assert.match(app, /existingWukongTask: slide\.pendingTask/);
-  assert.match(app, /继续取回结果/);
-  assert.match(queue, /fallback = 2/);
-});
-
-test("悟空双推荐与计费估算免责声明清晰展示", () => {
-  const app = fs.readFileSync("public/app.js", "utf8");
-  assert.match(app, /WUKONG_RECOMMENDED_PRODUCTS/);
-  assert.match(app, /"image_nanoBanana2"/);
-  assert.match(app, /"image_gptImage2"/);
-  assert.match(html, /计费说明/);
-  assert.match(html, /仅根据 API 中转站当前返回的信息进行估算/);
-  assert.match(html, /API 中转站后台消费明细为准/);
-  assert.match(html, /页面价格仅为 API 中转站估算/);
-  assert.match(app, /此金额仅供估算/);
-});
-
-test("本机 Codex、悟空与 APIMart 提供平级快速切换并分别保存本机配置", () => {
+test("本机 Codex 与 APIMart 提供平级快速切换并分别保存本机配置", () => {
   const app = fs.readFileSync("public/app.js", "utf8");
   assert.match(html, /id="codexLocalPreset"/);
-  assert.match(html, /id="wukongPreset"/);
   assert.match(html, /id="apiMartPreset"/);
   assert.match(html, /本机 Codex.*无需填写 API 地址或 API Key/s);
   assert.match(app, /visiondeck-api-provider-profiles-v1/);
   assert.match(app, /switchApiProvider\("codex-local"\)/);
-  assert.match(app, /switchApiProvider\("wukong"\)/);
   assert.match(app, /switchApiProvider\("apimart"\)/);
   assert.match(app, /profiles\[profileId\] = storedSettings/);
   assert.match(app, /1 张（本机 Codex 串行）/);
   assert.match(app, /Codex 当前使用额度/);
 });
 
-test("悟空上游超时会暂停批量提交且刷新脚本缓存", () => {
+test("图片服务上游超时会暂停批量提交且刷新脚本缓存", () => {
   const app = fs.readFileSync("public/app.js", "utf8");
-  assert.match(html, /app\.js\?v=20261124-image-recovery/);
-  assert.match(app, /generation-queue\.js\?v=20260818-wukong-migration1/);
+  assert.match(html, /app\.js\?v=apimart-models/);
+  assert.match(app, /generation-queue\.js\?v=20260818/);
   assert.match(app, /shouldHaltBatchGeneration/);
   assert.match(app, /上游生图超时/);
   assert.match(app, /工具不会自动重新提交/);
